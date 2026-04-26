@@ -3,6 +3,7 @@ import Header from "./_components/Header";
 import OutputPanel from "./_components/OutputPanel";
 import AIChatPanel from "./_components/AIChatPanel";
 import KeyboardShortcuts from "./_components/KeyboardShortcuts";
+import WeeklyProgressCard from "./_components/WeeklyProgressCard";
 
 export default function Home() {
   return (
@@ -11,6 +12,7 @@ export default function Home() {
         <Header />
 
         <div className="flex flex-col gap-4">
+          <WeeklyProgressCard />
           <EditorPanel />
           <OutputPanel />
         </div>

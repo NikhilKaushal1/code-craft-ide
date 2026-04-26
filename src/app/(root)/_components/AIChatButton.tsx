@@ -1,25 +1,48 @@
 "use client";
-import { useCodeEditorStore } from "@/store/useCodeEditorStore";
-import { MessageSquareIcon } from "lucide-react";
-import { motion } from "framer-motion";
 
-export default function AIChatButton() {
-  const { toggleChatPanel, isChatPanelOpen } = useCodeEditorStore();
+import { MessageSquare, Lock } from "lucide-react";
+import { useProAccess } from "@/hooks/useProAccess";
+import { useCodeEditorStore } from "@/store/useCodeEditorStore";
+import toast from "react-hot-toast";
+
+function AIChatButton() {
+  const { hasProAccess } = useProAccess();
+  const { isChatPanelOpen, toggleChatPanel } = useCodeEditorStore();
+
+  const handleClick = () => {
+    if (!hasProAccess) {
+      toast.error("Upgrade to Pro Student to use AI features");
+      return;
+    }
+
+    toggleChatPanel();
+  };
 
   return (
-    <motion.button
-      whileHover={{ scale: 1.05 }}
-      whileTap={{ scale: 0.95 }}
-      onClick={toggleChatPanel}
-      className={`flex items-center gap-2 px-4 py-2 rounded-lg border transition-all duration-300 ${
-        isChatPanelOpen
-          ? "bg-gradient-to-r from-purple-500/20 to-pink-600/20 border-purple-500/50 text-purple-400"
-          : "bg-gradient-to-r from-purple-500/10 to-pink-600/10 border-purple-500/20 text-purple-400 hover:border-purple-500/40"
+    <button
+      onClick={handleClick}
+      type="button"
+      className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg border transition ${
+        hasProAccess
+          ? "bg-purple-500/10 border-purple-400/30 text-purple-200 hover:bg-purple-500/20"
+          : "bg-gray-800/70 border-gray-700 text-gray-300 hover:bg-gray-700/70"
       }`}
-      title="AI Assistant"
     >
-      <MessageSquareIcon className="w-4 h-4" />
-      <span className="text-sm font-medium hidden sm:inline">AI Chat</span>
-    </motion.button>
+      {hasProAccess ? (
+        <MessageSquare className="w-4 h-4" />
+      ) : (
+        <Lock className="w-4 h-4" />
+      )}
+
+      <span className="text-sm font-medium">
+        {hasProAccess
+          ? isChatPanelOpen
+            ? "Close AI Chat"
+            : "AI Chat"
+          : "Upgrade to Pro"}
+      </span>
+    </button>
   );
 }
+
+export default AIChatButton;

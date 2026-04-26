@@ -1,11 +1,12 @@
 "use client";
+
 import { getExecutionResult, useCodeEditorStore } from "@/store/useCodeEditorStore";
 import { useEffect, useState } from "react";
 import { defineMonacoThemes, LANGUAGE_CONFIG } from "../_constants";
 import { Editor } from "@monaco-editor/react";
 import { motion } from "framer-motion";
 import Image from "next/image";
-import { RotateCcwIcon, ShareIcon, TypeIcon } from "lucide-react";
+import { PlayIcon, RotateCcwIcon, TypeIcon } from "lucide-react";
 import { useClerk, useUser } from "@clerk/nextjs";
 import { EditorPanelSkeleton } from "./EditorPanelSkeleton";
 import useMounted from "@/hooks/useMounted";
@@ -22,6 +23,7 @@ function EditorPanel() {
   const clerk = useClerk();
   const { user } = useUser();
   const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
+
   const {
     language,
     theme,
@@ -40,6 +42,58 @@ function EditorPanel() {
   const saveExecution = useMutation(api.codeExecutions.saveExecution);
   const mounted = useMounted();
 
+  const handleRunCode = async () => {
+    if (isRunning) return;
+
+    await runCode();
+    const result = getExecutionResult();
+
+    if (result) {
+      if (result.error) {
+        toast.error(result.error, {
+          duration: 6000,
+          style: {
+            background: "#1e1e2e",
+            color: "#ffffff",
+            border: "1px solid #ef4444",
+            maxWidth: "700px",
+          },
+        });
+
+        document.getElementById("output-panel")?.scrollIntoView({
+          behavior: "smooth",
+          block: "start",
+        });
+      } else {
+        toast.success("Code executed successfully!", {
+          duration: 3000,
+          style: {
+            background: "#1e1e2e",
+            color: "#ffffff",
+            border: "1px solid #10b981",
+          },
+        });
+      }
+    }
+
+    if (user && result) {
+      await saveExecution({
+        language,
+        code: result.code,
+        output: result.output || undefined,
+        error: result.error || undefined,
+      });
+    }
+  };
+
+  const handleShareClick = () => {
+    if (!activeFileId) {
+      toast.error("Create or open a file before sharing.");
+      return;
+    }
+    setIsShareDialogOpen(true);
+  };
+
   useEffect(() => {
     if (!mounted) return;
     initializeFileSystem();
@@ -47,10 +101,11 @@ function EditorPanel() {
 
   useEffect(() => {
     const savedFontSize = localStorage.getItem("editor-font-size");
-    if (savedFontSize) setFontSize(parseInt(savedFontSize));
+    if (savedFontSize) {
+      setFontSize(parseInt(savedFontSize));
+    }
   }, [setFontSize]);
 
-  // Enable AI autocomplete
   useAIAutocomplete(editor);
 
   const handleRefresh = () => {
@@ -63,7 +118,9 @@ function EditorPanel() {
       activeFileId && files[activeFileId]?.type === "file"
         ? files[activeFileId].language || language
         : language;
+
     const defaultCode = LANGUAGE_CONFIG[fileLanguage].defaultCode;
+
     if (editor) editor.setValue(defaultCode);
     updateActiveFileContent(defaultCode);
   };
@@ -88,30 +145,26 @@ function EditorPanel() {
       ? activeFile.language || language
       : language;
 
-  const handleShareClick = () => {
-    if (!activeFileId) {
-      toast.error("Create or open a file before sharing.");
-      return;
-    }
-    setIsShareDialogOpen(true);
-  };
-
   return (
     <div className="relative">
       <div className="relative bg-[#12121a]/90 backdrop-blur rounded-xl border border-white/[0.05] p-4 lg:p-6">
-        {/* Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-[#1e1e2e] ring-1 ring-white/5">
-              <Image src={"/" + editorLanguage + ".png"} alt="Logo" width={24} height={24} />
+              <Image
+                src={"/" + editorLanguage + ".png"}
+                alt="Logo"
+                width={24}
+                height={24}
+              />
             </div>
             <div>
               <h2 className="text-sm font-medium text-white">Code Editor</h2>
               <p className="text-xs text-gray-500">Write and execute your code</p>
             </div>
           </div>
+
           <div className="flex items-center gap-3">
-            {/* Font Size Slider */}
             <div className="flex items-center gap-3 px-3 py-2 bg-[#1e1e2e] rounded-lg ring-1 ring-white/5">
               <TypeIcon className="size-4 text-gray-400" />
               <div className="flex items-center gap-3">
@@ -135,31 +188,33 @@ function EditorPanel() {
               onClick={handleRefresh}
               className="p-2 bg-[#1e1e2e] hover:bg-[#2a2a3a] rounded-lg ring-1 ring-white/5 transition-colors"
               aria-label="Reset to default code"
+              type="button"
             >
               <RotateCcwIcon className="size-4 text-gray-400" />
             </motion.button>
 
-            {/* Share Button */}
             <motion.button
               whileHover={{ scale: 1.02 }}
               whileTap={{ scale: 0.98 }}
-              onClick={handleShareClick}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg overflow-hidden bg-gradient-to-r
-               from-blue-500 to-blue-600 opacity-90 hover:opacity-100 transition-opacity"
+              onClick={handleRunCode}
+              title="Ctrl + Enter"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-gradient-to-r from-green-500 to-emerald-600 opacity-90 hover:opacity-100 transition-opacity"
+              type="button"
             >
-              <ShareIcon className="size-4 text-white" />
-              <span className="text-sm font-medium text-white ">Share</span>
+              <PlayIcon className="size-4 text-white" />
+              <span className="text-sm font-medium text-white">Run</span>
             </motion.button>
           </div>
         </div>
 
-        {/* Editor + File Explorer */}
         <div className="mt-4 grid grid-cols-1 lg:grid-cols-[260px,minmax(0,1fr)] gap-4">
           <div className="block h-56 sm:h-64 lg:h-[600px]">
             <FileExplorer />
           </div>
+
           <div className="relative group rounded-xl overflow-hidden ring-1 ring-white/[0.05] flex flex-col">
             <TabsBar />
+
             {clerk.loaded && (
               <Editor
                 height="560px"
@@ -170,48 +225,8 @@ function EditorPanel() {
                 beforeMount={defineMonacoThemes}
                 onMount={(editorInstance, monacoInstance) => {
                   setEditor(editorInstance);
-                  
-                  // Create run code handler
-                  const handleRunCode = async () => {
-                    if (isRunning) return;
-                    
-                    await runCode();
-                    const result = getExecutionResult();
-
-                    // Show toast notification
-                    if (result) {
-                      if (result.error) {
-                        toast.error("Error executing code", {
-                          duration: 4000,
-                          style: {
-                            background: '#1e1e2e',
-                            color: '#fff',
-                            border: '1px solid #ef4444',
-                          },
-                        });
-                      } else {
-                        toast.success("Code executed successfully!", {
-                          duration: 3000,
-                          style: {
-                            background: '#1e1e2e',
-                            color: '#fff',
-                            border: '1px solid #10b981',
-                          },
-                        });
-                      }
-                    }
-
-                    if (user && result) {
-                      await saveExecution({
-                        language,
-                        code: result.code,
-                        output: result.output || undefined,
-                        error: result.error || undefined,
-                      });
-                    }
-                  };
-                  
                   registerEditorActions(editorInstance, monacoInstance, handleRunCode);
+
                   if (activeFile?.content) {
                     editorInstance.setValue(activeFile.content);
                   }
@@ -236,7 +251,6 @@ function EditorPanel() {
                     verticalScrollbarSize: 8,
                     horizontalScrollbarSize: 8,
                   },
-                  // Enable inline suggestions for AI autocomplete
                   inlineSuggest: {
                     enabled: true,
                     showToolbar: "always",
@@ -260,10 +274,14 @@ function EditorPanel() {
           </div>
         </div>
       </div>
-      {isShareDialogOpen && <ShareSnippetDialog onClose={() => setIsShareDialogOpen(false)} />}
+
+      {isShareDialogOpen && (
+        <ShareSnippetDialog onClose={() => setIsShareDialogOpen(false)} />
+      )}
     </div>
   );
 }
+
 export default EditorPanel;
 
 const registerEditorActions = (
@@ -271,7 +289,6 @@ const registerEditorActions = (
   monacoInstance: typeof monaco,
   handleRunCode: () => Promise<void>
 ) => {
-  // Add Run Code action with Ctrl+Enter keybinding
   editorInstance.addAction({
     id: "codecraft.runCode",
     label: "Run Code",
@@ -279,28 +296,5 @@ const registerEditorActions = (
     contextMenuGroupId: "navigation",
     contextMenuOrder: 1.5,
     run: handleRunCode,
-  });
-
-  const actions: Array<{ id: string; label: string; commandId: string }> = [
-    { id: "codecraft.formatDocument", label: "Format Document", commandId: "editor.action.formatDocument" },
-    { id: "codecraft.toggleComment", label: "Toggle Line Comment", commandId: "editor.action.commentLine" },
-    { id: "codecraft.renameSymbol", label: "Rename Symbol", commandId: "editor.action.rename" },
-    { id: "codecraft.goToDefinition", label: "Go to Definition", commandId: "editor.action.revealDefinition" },
-    { id: "codecraft.commandPalette", label: "Command Palette", commandId: "editor.action.quickCommand" },
-  ];
-
-  actions.forEach(({ id, label, commandId }) => {
-    editorInstance.addAction({
-      id,
-      label,
-      contextMenuGroupId: "navigation",
-      contextMenuOrder: 0,
-      run: () => {
-        const action = editorInstance.getAction(commandId);
-        if (action) {
-          action.run();
-        }
-      },
-    });
   });
 };

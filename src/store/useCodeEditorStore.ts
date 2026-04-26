@@ -2,6 +2,8 @@ import { CodeEditorState, FileNode } from "./../types/index";
 import { LANGUAGE_CONFIG } from "@/app/(root)/_constants";
 import { create } from "zustand";
 import type * as monaco from "monaco-editor";
+import { saveExecutionHistory } from "@/lib/ai/execution-history";
+import { isProStudent } from "@/lib/ai/pro";
 
 const FILE_STORAGE_KEY = "editor-files-v1";
 
@@ -40,7 +42,6 @@ const normalizeFiles = (files: Record<string, FileNode>, fallbackLanguage: strin
 };
 
 const getInitialState = () => {
-  // if we're on the server, return default values
   if (typeof window === "undefined") {
     return {
       language: "javascript",
@@ -49,7 +50,6 @@ const getInitialState = () => {
     };
   }
 
-  // if we're on the client, return values from local storage bc localStorage is a browser API.
   const savedLanguage = localStorage.getItem("editor-language") || "javascript";
   const savedTheme = localStorage.getItem("editor-theme") || "vs-dark";
   const savedFontSize = localStorage.getItem("editor-font-size") || 16;
@@ -75,20 +75,19 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => {
     editor: null,
     executionResult: null,
 
-    // AI initial state
     chatMessages: [],
     isChatPanelOpen: false,
     isAIThinking: false,
     selectedCode: "",
     aiConfig: {
-      endpoint: process.env.NEXT_PUBLIC_OLLAMA_ENDPOINT || "http://localhost:11434",
-      model: process.env.NEXT_PUBLIC_AI_MODEL || "qwen3:4b",
+      endpoint: "",
+      model: "",
       temperature: 0.7,
       maxTokens: 2000,
       stream: true,
     },
-    isAutocompleteEnabled: true,
-    autocompleteDelay: 300, // Reduced from 500ms for faster autocomplete
+    isAutocompleteEnabled: false,
+    autocompleteDelay: 300,
 
     getCode: () => {
       const state = get();
@@ -149,89 +148,142 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => {
     },
 
     runCode: async () => {
-      const { language, getCode } = get();
-      const code = getCode();
+  const { language, getCode } = get();
+  const code = getCode();
 
-      if (!code) {
-        set({ error: "Please enter some code" });
-        return;
+  if (!code) {
+    set({ error: "Please enter some code" });
+    return;
+  }
+
+  set({ isRunning: true, error: null, output: "" });
+
+  try {
+    const response = await fetch("/api/execute", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        language,
+        code,
+        stdin: "",
+      }),
+    });
+
+    const data = await response.json();
+
+    // ❌ ERROR CASE (server failed)
+    if (!response.ok) {
+      const errorMessage = data.error || "Execution failed";
+
+      set({
+        error: errorMessage,
+        executionResult: {
+          code,
+          output: "",
+          error: errorMessage,
+        },
+      });
+
+      // ✅ SAVE ONLY FOR PRO USERS
+      if (isProStudent()) {
+        saveExecutionHistory({
+          id: crypto.randomUUID(),
+          language,
+          code,
+          output: "",
+          error: errorMessage,
+          createdAt: new Date().toISOString(),
+          plan: "pro_student",
+        });
       }
 
-      set({ isRunning: true, error: null, output: "" });
+      return;
+    }
 
-      try {
-        const runtime = LANGUAGE_CONFIG[language].pistonRuntime;
-        const response = await fetch("https://emkc.org/api/v2/piston/execute", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            language: runtime.language,
-            version: runtime.version,
-            files: [{ content: code }],
-          }),
+    // ❌ ERROR CASE (runtime error)
+    if (data.error) {
+      set({
+        error: data.error,
+        executionResult: {
+          code,
+          output: "",
+          error: data.error,
+        },
+      });
+
+      // ✅ SAVE ONLY FOR PRO USERS
+      if (isProStudent()) {
+        saveExecutionHistory({
+          id: crypto.randomUUID(),
+          language,
+          code,
+          output: "",
+          error: data.error,
+          createdAt: new Date().toISOString(),
+          plan: "pro_student",
         });
-
-        const data = await response.json();
-
-        console.log("data back from piston:", data);
-
-        // handle API-level erros
-        if (data.message) {
-          set({ error: data.message, executionResult: { code, output: "", error: data.message } });
-          return;
-        }
-
-        // handle compilation errors
-        if (data.compile && data.compile.code !== 0) {
-          const error = data.compile.stderr || data.compile.output;
-          set({
-            error,
-            executionResult: {
-              code,
-              output: "",
-              error,
-            },
-          });
-          return;
-        }
-
-        if (data.run && data.run.code !== 0) {
-          const error = data.run.stderr || data.run.output;
-          set({
-            error,
-            executionResult: {
-              code,
-              output: "",
-              error,
-            },
-          });
-          return;
-        }
-
-        // if we get here, execution was successful
-        const output = data.run.output;
-
-        set({
-          output: output.trim(),
-          error: null,
-          executionResult: {
-            code,
-            output: output.trim(),
-            error: null,
-          },
-        });
-      } catch (error) {
-        console.log("Error running code:", error);
-        set({
-          error: "Error running code",
-          executionResult: { code, output: "", error: "Error running code" },
-        });
-      } finally {
-        set({ isRunning: false });
       }
-    },
+
+      return;
+    }
+
+    // ✅ SUCCESS CASE
+    const output = (data.output || "").trim();
+
+    set({
+      output,
+      error: null,
+      executionResult: {
+        code,
+        output,
+        error: null,
+      },
+    });
+
+    // ✅ SAVE ONLY FOR PRO USERS
+    if (isProStudent()) {
+      saveExecutionHistory({
+        id: crypto.randomUUID(),
+        language,
+        code,
+        output,
+        error: null,
+        createdAt: new Date().toISOString(),
+        plan: "pro_student",
+      });
+    }
+
+  } catch (error) {
+    const errorMessage = "Error connecting to execution server";
+
+    set({
+      error: errorMessage,
+      executionResult: {
+        code,
+        output: "",
+        error: errorMessage,
+      },
+    });
+
+    // ✅ SAVE ONLY FOR PRO USERS
+    if (isProStudent()) {
+      saveExecutionHistory({
+        id: crypto.randomUUID(),
+        language,
+        code,
+        output: "",
+        error: errorMessage,
+        createdAt: new Date().toISOString(),
+        plan: "pro_student",
+      });
+    }
+
+  } finally {
+    set({ isRunning: false });
+  }
+},
 
     initializeFileSystem: () => {
       if (typeof window === "undefined") return;
@@ -267,9 +319,7 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => {
           }
           return;
         }
-      } catch {
-        // ignore parse errors and fall back to default
-      }
+      } catch {}
 
       const language = current.language || "javascript";
       const defaultCode = LANGUAGE_CONFIG[language].defaultCode;
@@ -523,7 +573,6 @@ export const useCodeEditorStore = create<CodeEditorState>((set, get) => {
       persistFilesState(files, state.activeFileId, state.openFileIds);
     },
 
-    // AI methods
     addChatMessage: (message) => {
       const state = get();
       set({ chatMessages: [...state.chatMessages, message] });

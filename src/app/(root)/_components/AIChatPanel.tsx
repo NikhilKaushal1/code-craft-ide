@@ -1,266 +1,161 @@
 "use client";
+
+import { useState } from "react";
+import { Sparkles, X, SendHorizonal } from "lucide-react";
+import { useProAccess } from "@/hooks/useProAccess";
 import { useCodeEditorStore } from "@/store/useCodeEditorStore";
-import { getOllamaService } from "@/lib/ai/ollama-service";
-import { AIMessage } from "@/lib/ai/types";
-import { XIcon, SendIcon, SparklesIcon, WrenchIcon, ZapIcon, Loader2Icon } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
-import { useState, useRef, useEffect } from "react";
-import ChatMessage from "./ChatMessage";
 import toast from "react-hot-toast";
 
-export default function AIChatPanel() {
-  const {
-    isChatPanelOpen,
-    chatMessages,
-    isAIThinking,
-    selectedCode,
-    language,
-    toggleChatPanel,
-    addChatMessage,
-    setAIThinking,
-    getCode,
-  } = useCodeEditorStore();
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
 
-  const [inputValue, setInputValue] = useState("");
-  const [isConnected, setIsConnected] = useState<boolean | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const ollamaService = getOllamaService();
+function AIChatPanel() {
+  const { hasProAccess } = useProAccess();
+  const { isChatPanelOpen, toggleChatPanel, getCode, language } =
+    useCodeEditorStore();
 
-  // Check Ollama connection on mount
-  useEffect(() => {
-    const checkConnection = async () => {
-      const connected = await ollamaService.checkConnection();
-      setIsConnected(connected);
-      if (!connected) {
-        toast.error("Ollama is not running. Please start Ollama service.");
-      }
-    };
-    checkConnection();
-  }, []);
+  const [message, setMessage] = useState("");
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [isSending, setIsSending] = useState(false);
 
-  // Auto-scroll to bottom when new messages arrive
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [chatMessages]);
+  if (!isChatPanelOpen) return null;
+  if (!hasProAccess) return null;
+// Sends user question and current code to AI assistant
+  const handleSendMessage = async () => {
+    const text = message.trim();
 
-  const sendMessage = async (content: string, isUserMessage = true) => {
-    if (!content.trim()) return;
-
-    if (isUserMessage) {
-      const userMessage: AIMessage = {
-        id: Date.now().toString(),
-        role: "user",
-        content,
-        timestamp: Date.now(),
-      };
-      addChatMessage(userMessage);
-      setInputValue("");
-    }
-
-    setAIThinking(true);
-
-    try {
-      const messages = chatMessages.map((msg) => ({
-        role: msg.role,
-        content: msg.content,
-      }));
-
-      if (isUserMessage) {
-        messages.push({ role: "user", content });
-      }
-
-      let aiResponse = "";
-      const aiMessageId = Date.now().toString() + "-ai";
-
-      // Create placeholder message
-      const placeholderMessage: AIMessage = {
-        id: aiMessageId,
-        role: "assistant",
-        content: "",
-        timestamp: Date.now(),
-      };
-      addChatMessage(placeholderMessage);
-
-      // Stream response
-      for await (const chunk of ollamaService.chat(messages)) {
-        aiResponse += chunk;
-
-        // Update the message with streamed content
-        const updatedMessage: AIMessage = {
-          id: aiMessageId,
-          role: "assistant",
-          content: aiResponse,
-          timestamp: Date.now(),
-        };
-
-        // Replace the placeholder/last message with updated content
-        useCodeEditorStore.setState((state) => ({
-          chatMessages: [
-            ...state.chatMessages.slice(0, -1),
-            updatedMessage,
-          ],
-        }));
-      }
-    } catch (error) {
-      console.error("Error sending message:", error);
-      toast.error("Failed to get AI response. Is Ollama running?");
-    } finally {
-      setAIThinking(false);
-    }
-  };
-
-  const handleQuickAction = async (action: "explain" | "fix" | "optimize") => {
-    const code = selectedCode || getCode();
-    
-    if (!code.trim()) {
-      toast.error("No code selected or in editor");
+    if (!text) {
+      toast.error("Please type a message");
       return;
     }
 
-    let prompt = "";
-    switch (action) {
-      case "explain":
-        prompt = `Explain this ${language} code:\n\n\`\`\`${language}\n${code}\n\`\`\``;
-        break;
-      case "fix":
-        prompt = `Fix any errors or issues in this ${language} code:\n\n\`\`\`${language}\n${code}\n\`\`\``;
-        break;
-      case "optimize":
-        prompt = `Optimize this ${language} code for better performance:\n\n\`\`\`${language}\n${code}\n\`\`\``;
-        break;
+    if (isSending) return;
+
+    setMessages((prev) => [...prev, { role: "user", content: text }]);
+    setMessage("");
+    setIsSending(true);
+
+    try {
+      const response = await fetch("/api/ai/chat", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          message: text,
+          code: getCode(),
+          language,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "AI request failed");
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: data.reply || "No response received.",
+        },
+      ]);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "AI request failed");
+    } finally {
+      setIsSending(false);
     }
-
-    await sendMessage(prompt);
   };
-
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      sendMessage(inputValue);
-    }
-  };
-
-  if (!isChatPanelOpen) return null;
 
   return (
-    <AnimatePresence>
-      <motion.div
-        initial={{ x: "100%", opacity: 0 }}
-        animate={{ x: 0, opacity: 1 }}
-        exit={{ x: "100%", opacity: 0 }}
-        transition={{ type: "spring", damping: 25, stiffness: 200 }}
-        className="fixed right-0 top-0 h-screen w-full sm:w-[450px] bg-[#0a0a0f]/95 backdrop-blur-xl border-l border-white/[0.05] shadow-2xl z-50 flex flex-col"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-white/[0.05]">
-          <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-purple-500 to-pink-600 flex items-center justify-center">
-              <SparklesIcon className="w-5 h-5 text-white" />
+    <div className="fixed right-6 top-24 z-50">
+      <div className="w-[560px] h-[680px] rounded-2xl border border-white/10 bg-[#0f0f17]/95 backdrop-blur-xl shadow-2xl overflow-hidden flex flex-col">
+        <div className="p-4 border-b border-white/10 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-purple-500/10 flex items-center justify-center">
+              <Sparkles className="w-5 h-5 text-purple-300" />
             </div>
+
             <div>
-              <h2 className="text-base font-semibold text-white">AI Assistant</h2>
-              <p className="text-xs text-gray-400 flex items-center gap-1.5">
-                <span
-                  className={`w-1.5 h-1.5 rounded-full ${
-                    isConnected ? "bg-green-400" : "bg-red-400"
-                  }`}
-                />
-                {isConnected ? "Connected" : "Disconnected"}
-              </p>
+              <h3 className="text-white font-semibold">AI Assistant</h3>
+              <p className="text-xs text-green-400">Connected</p>
             </div>
           </div>
+
           <button
             onClick={toggleChatPanel}
-            className="p-2 hover:bg-white/5 rounded-lg transition-colors"
+            type="button"
+            className="p-2 rounded-lg hover:bg-white/5 text-gray-400 hover:text-white transition"
           >
-            <XIcon className="w-5 h-5 text-gray-400" />
+            <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Quick Actions */}
-        <div className="p-3 border-b border-white/[0.05]">
-          <div className="flex gap-2">
-            <button
-              onClick={() => handleQuickAction("explain")}
-              disabled={isAIThinking}
-              className="flex-1 flex items-center gap-1.5 px-3 py-2 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/20 rounded-lg text-xs text-blue-400 transition-colors disabled:opacity-50"
-            >
-              <SparklesIcon className="w-3.5 h-3.5" />
-              Explain
-            </button>
-            <button
-              onClick={() => handleQuickAction("fix")}
-              disabled={isAIThinking}
-              className="flex-1 flex items-center gap-1.5 px-3 py-2 bg-red-500/10 hover:bg-red-500/20 border border-red-500/20 rounded-lg text-xs text-red-400 transition-colors disabled:opacity-50"
-            >
-              <WrenchIcon className="w-3.5 h-3.5" />
-              Fix
-            </button>
-            <button
-              onClick={() => handleQuickAction("optimize")}
-              disabled={isAIThinking}
-              className="flex-1 flex items-center gap-1.5 px-3 py-2 bg-green-500/10 hover:bg-green-500/20 border border-green-500/20 rounded-lg text-xs text-green-400 transition-colors disabled:opacity-50"
-            >
-              <ZapIcon className="w-3.5 h-3.5" />
-              Optimize
-            </button>
-          </div>
-        </div>
-
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {chatMessages.length === 0 && (
-            <div className="flex flex-col items-center justify-center h-full text-center p-8">
-              <div className="w-16 h-16 rounded-full bg-gradient-to-br from-purple-500/20 to-pink-600/20 flex items-center justify-center mb-4">
-                <SparklesIcon className="w-8 h-8 text-purple-400" />
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {messages.length === 0 ? (
+            <div className="h-full flex items-center justify-center text-center">
+              <div>
+                <Sparkles className="w-10 h-10 text-purple-300 mx-auto mb-4" />
+                <h4 className="text-2xl font-semibold text-white mb-2">
+                  AI Assistant Ready
+                </h4>
+                <p className="text-sm text-gray-400">
+                  Ask doubts, explain code, fix errors, and optimize logic.
+                </p>
               </div>
-              <h3 className="text-lg font-semibold text-white mb-2">AI Assistant Ready</h3>
-              <p className="text-sm text-gray-400 max-w-xs">
-                Select code and use quick actions, or ask me anything about your code!
-              </p>
             </div>
+          ) : (
+            messages.map((msg, index) => (
+              <div
+                key={index}
+                className={`rounded-xl px-4 py-3 text-sm leading-6 whitespace-pre-wrap ${
+                  msg.role === "user"
+                    ? "bg-blue-600/20 border border-blue-400/20 text-white ml-10"
+                    : "bg-[#161625] border border-white/10 text-gray-200 mr-10"
+                }`}
+              >
+                {msg.content}
+              </div>
+            ))
           )}
 
-          {chatMessages.map((message) => (
-            <ChatMessage key={message.id} message={message} />
-          ))}
-
-          {isAIThinking && (
-            <div className="flex items-center gap-2 text-gray-400 text-sm">
-              <Loader2Icon className="w-4 h-4 animate-spin" />
-              <span>AI is thinking...</span>
+          {isSending && (
+            <div className="rounded-xl px-4 py-3 text-sm bg-[#161625] border border-white/10 text-gray-400 mr-10">
+              Thinking...
             </div>
           )}
-
-          <div ref={messagesEndRef} />
         </div>
 
-        {/* Input */}
-        <div className="p-4 border-t border-white/[0.05]">
-          <div className="flex gap-2">
-            <textarea
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              onKeyDown={handleKeyPress}
+        <div className="p-4 border-t border-white/10">
+          <div className="flex gap-3">
+            <input
+              type="text"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleSendMessage();
+              }}
               placeholder="Ask anything about your code..."
-              disabled={isAIThinking || !isConnected}
-              className="flex-1 px-3 py-2 bg-[#1e1e2e] text-white rounded-lg border border-white/10 focus:border-blue-500/50 focus:outline-none resize-none disabled:opacity-50"
-              rows={2}
+              className="flex-1 px-4 py-3 rounded-xl bg-[#161625] border border-white/10 text-white outline-none"
             />
+
             <button
-              onClick={() => sendMessage(inputValue)}
-              disabled={isAIThinking || !inputValue.trim() || !isConnected}
-              className="px-4 py-2 bg-gradient-to-r from-blue-500 to-blue-600 hover:from-blue-600 hover:to-blue-700 text-white rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+              type="button"
+              onClick={handleSendMessage}
+              disabled={isSending}
+              className="px-5 py-3 rounded-xl bg-blue-600 text-white hover:bg-blue-700 transition inline-flex items-center gap-2 disabled:opacity-50"
             >
-              {isAIThinking ? (
-                <Loader2Icon className="w-5 h-5 animate-spin" />
-              ) : (
-                <SendIcon className="w-5 h-5" />
-              )}
+              <SendHorizonal className="w-4 h-4" />
+              {isSending ? "Sending..." : "Send"}
             </button>
           </div>
         </div>
-      </motion.div>
-    </AnimatePresence>
+      </div>
+    </div>
   );
 }
+
+export default AIChatPanel;
